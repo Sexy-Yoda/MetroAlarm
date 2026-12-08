@@ -1,6 +1,7 @@
 package com.example.metroalarm
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -51,6 +52,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private var exactOk by mutableStateOf(true)
+    private var fullScreenOk by mutableStateOf(true)
+    // Pre-release testing build: keep the debug lines and test buttons visible.
+    // Set to false (or tie it to a debug build) before a public release.
+    private val showTestTools = true
     private var resumeTick by mutableIntStateOf(0)
     private var boardAnswer by mutableStateOf<String?>(null)
     private lateinit var settings: AppSettings
@@ -106,6 +111,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         exactOk = AlarmScheduler.canScheduleExact(this)
+        fullScreenOk = Build.VERSION.SDK_INT < 34 ||
+                getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
         if (TripStore.startAt(this) <= 0 || TripStore.arrivalAt(this) <= 0) {
             TripNotifier.cancel(this)
         } else {
@@ -693,7 +700,6 @@ class MainActivity : ComponentActivity() {
 
         fun endTrip(msg: String) {
             AlarmScheduler.cancel(ctx)
-            startService(Intent(ctx, AlarmService::class.java).setAction(AlarmService.ACTION_STOP))
             TripStore.save(ctx, 0L, 0L)
             TripStore.saveTrip(ctx, 0L, -1, 0, 0, tDef.toFloat())
             TripStore.saveLegs(ctx, "", 0)
@@ -952,6 +958,34 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            if (!fullScreenOk) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            L("Show the alert over the lock screen", "إظهار التنبيه فوق شاشة القفل"),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            L(
+                                "Without this permission the alert only appears as a notification and does not wake the screen. " +
+                                        "The vibration still works.",
+                                "بدون هذا الإذن يظهر التنبيه كإشعار فقط ولا يوقظ الشاشة. " +
+                                        "يستمر الاهتزاز في العمل."
+                            )
+                        )
+                        Button(onClick = {
+                            if (Build.VERSION.SDK_INT >= 34)
+                                startActivity(
+                                    Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))
+                                )
+                        }) { Text(L("Allow full-screen alerts", "السماح بالتنبيهات بملء الشاشة")) }
+                    }
+                }
+            }
+
             if (missedNow) {
                 val st = Metro.lines[tLine].stations
                 val d = if (tTo >= tFrom) 1 else -1
@@ -1183,21 +1217,23 @@ class MainActivity : ComponentActivity() {
                         onClick = { finishNow() },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(L("I've arrived at my destination", "وصلت إلى وجهتي")) }
-                    OutlinedButton(onClick = {
-                        val now = System.currentTimeMillis()
-                        val newArrival = now + 10_000 - MISSED_GRACE_MS
-                        val delta = newArrival - arrivalAt
-                        arrivalAt = newArrival
-                        anchorT += delta
-                        TripStore.saveAnchor(ctx, anchorIdx, anchorT, anchorConf)
-                        TripStore.save(ctx, TripStore.alarmAt(ctx), newArrival)
-                        TripNotifier.reset(ctx)
-                        TripNotifier.scheduleMissedCheck(ctx, newArrival)
-                        status = L(
-                            "Missed-stop test: leave the app or lock the phone and wait about 10 seconds.",
-                            "اختبار المحطة الفائتة: اترك التطبيق أو اقفل الهاتف وانتظر حوالي 10 ثوانٍ."
-                        )
-                    }) { Text(L("Test missed-stop alert (10 s)", "اختبار تنبيه المحطة الفائتة (10 ث)")) }
+                    if (showTestTools) {
+                        OutlinedButton(onClick = {
+                            val now = System.currentTimeMillis()
+                            val newArrival = now + 10_000 - MISSED_GRACE_MS
+                            val delta = newArrival - arrivalAt
+                            arrivalAt = newArrival
+                            anchorT += delta
+                            TripStore.saveAnchor(ctx, anchorIdx, anchorT, anchorConf)
+                            TripStore.save(ctx, TripStore.alarmAt(ctx), newArrival)
+                            TripNotifier.reset(ctx)
+                            TripNotifier.scheduleMissedCheck(ctx, newArrival)
+                            status = L(
+                                "Missed-stop test: leave the app or lock the phone and wait about 10 seconds.",
+                                "اختبار المحطة الفائتة: اترك التطبيق أو اقفل الهاتف وانتظر حوالي 10 ثوانٍ."
+                            )
+                        }) { Text(L("Test missed-stop alert (10 s)", "اختبار تنبيه المحطة الفائتة (10 ث)")) }
+                    }
                 }
                 Button(
                     onClick = { confirmEnd = true },
@@ -1298,14 +1334,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            OutlinedButton(onClick = {
-                status = if (AlarmScheduler.schedule(ctx, System.currentTimeMillis() + 20_000))
-                    L("Test alert in 20 seconds. Lock your phone now.", "تنبيه تجريبي بعد 20 ثانية. اقفل هاتفك الآن.")
-                else L(
-                    "Exact alarms are not allowed. Use the button above and enable them.",
-                    "المنبهات الدقيقة غير مسموحة. استخدم الزر أعلاه لتفعيلها."
-                )
-            }) { Text(L("Test alert in 20 seconds", "تنبيه تجريبي بعد 20 ثانية")) }
+            // Only offered when no trip is active: the test alert shares the real alarm's slot and
+            // would replace it, and firing it would mark the current leg as already alerted.
+            if (showTestTools && !tripActive) {
+                OutlinedButton(onClick = {
+                    status = if (AlarmScheduler.schedule(ctx, System.currentTimeMillis() + 20_000))
+                        L("Test alert in 20 seconds. Lock your phone now.", "تنبيه تجريبي بعد 20 ثانية. اقفل هاتفك الآن.")
+                    else L(
+                        "Exact alarms are not allowed. Use the button above and enable them.",
+                        "المنبهات الدقيقة غير مسموحة. استخدم الزر أعلاه لتفعيلها."
+                    )
+                }) { Text(L("Test alert in 20 seconds", "تنبيه تجريبي بعد 20 ثانية")) }
+            }
 
             Text(status)
 
@@ -1336,9 +1376,11 @@ class MainActivity : ComponentActivity() {
                 ) else L("Learning: no confirmed checkpoints yet", "التعلّم: لا توجد نقاط مؤكدة بعد")
             )
 
-            Text("Debug launch: $launchText", style = MaterialTheme.typography.bodySmall)
-            Text("Debug last crash: $crashText", style = MaterialTheme.typography.bodySmall)
-            Text("Debug notification: $diagText", style = MaterialTheme.typography.bodySmall)
+            if (showTestTools) {
+                Text("Debug launch: $launchText", style = MaterialTheme.typography.bodySmall)
+                Text("Debug last crash: $crashText", style = MaterialTheme.typography.bodySmall)
+                Text("Debug notification: $diagText", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

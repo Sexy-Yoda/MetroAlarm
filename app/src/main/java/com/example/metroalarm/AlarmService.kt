@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -31,6 +32,8 @@ class AlarmService : Service() {
     private fun pref(key: String, def: Int): Int =
         getSharedPreferences("settings", Context.MODE_PRIVATE).getInt(key, def)
 
+    private fun appLang(): AppLang = langOf(pref("lang", 0))
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -38,13 +41,17 @@ class AlarmService : Service() {
             ACTION_STOP -> { stopAll(); return START_NOT_STICKY }
             ACTION_SNOOZE -> {
                 val minutes = pref("snooze", 1).coerceIn(1, 10)
-                AlarmScheduler.schedule(this, System.currentTimeMillis() + minutes * 60_000L)
+                // Falls back to an inexact alarm if exact alarms were revoked, so the snooze still rings.
+                AlarmScheduler.scheduleBestEffort(this, System.currentTimeMillis() + minutes * 60_000L)
                 stopAll(); return START_NOT_STICKY
             }
         }
+        val lang = appLang()
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
-            val ch = NotificationChannel(CHANNEL, "Arrival alert", NotificationManager.IMPORTANCE_HIGH)
+            val ch = NotificationChannel(
+                CHANNEL, tr(lang, "Arrival alert", "تنبيه الوصول"), NotificationManager.IMPORTANCE_HIGH
+            )
             ch.setSound(null, null)
             ch.enableVibration(false)
             ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -58,17 +65,27 @@ class AlarmService : Service() {
             this, 2, Intent(this, AlarmService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val n = NotificationCompat.Builder(this, CHANNEL)
+        val snoozePi = PendingIntent.getService(
+            this, 3, Intent(this, AlarmService::class.java).setAction(ACTION_SNOOZE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Get ready")
-            .setContentText("Your station is coming up")
+            .setContentTitle(tr(lang, "Get ready", "استعد"))
+            .setContentText(tr(lang, "Your station is coming up", "محطتك تقترب"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
-            .setFullScreenIntent(full, true)
-            .addAction(0, "Dismiss", stopPi)
-            .build()
+            .setContentIntent(full)
+            .addAction(0, tr(lang, "Dismiss", "إيقاف"), stopPi)
+            .addAction(0, tr(lang, "Snooze", "غفوة"), snoozePi)
+        // On Android 14+ the full-screen permission can be revoked. Without it the alert still
+        // shows as a heads-up notification (tap opens the alarm screen) and the vibration still runs.
+        if (Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()) {
+            builder.setFullScreenIntent(full, true)
+        }
+        val n = builder.build()
         if (Build.VERSION.SDK_INT >= 34)
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, n)
@@ -96,7 +113,13 @@ class AlarmService : Service() {
         val effect = if (v.hasAmplitudeControl())
             VibrationEffect.createWaveform(timings, amps, 0)
         else VibrationEffect.createWaveform(timings, 0)
-        v.vibrate(effect)
+        // Mark the vibration as an alarm so Do Not Disturb and OEM power rules are less likely to mute it.
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        @Suppress("DEPRECATION")
+        v.vibrate(effect, attrs)
     }
 
     private fun stopAll() {

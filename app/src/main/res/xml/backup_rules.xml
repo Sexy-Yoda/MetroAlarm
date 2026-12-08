@@ -1,13 +1,13 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Live trip state (active trip, alarm times, platform-board times, last selection) is tied to
+    one moment on one phone, so it is never restored onto another device.
+    Settings and learned travel times are still backed up.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="trip.xml"/>
+    <exclude domain="sharedpref" path="tripnotif.xml"/>
+    <exclude domain="sharedpref" path="timetable.xml"/>
+    <exclude domain="sharedpref" path="board.xml"/>
+    <exclude domain="sharedpref" path="selection.xml"/>
 </full-backup-content>

@@ -69,6 +69,9 @@ object TripNotifier {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("tripnotif", Context.MODE_PRIVATE)
 
+    private fun appLang(ctx: Context): AppLang =
+        langOf(ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getInt("lang", 0))
+
     fun diag(ctx: Context, msg: String) {
         val now = System.currentTimeMillis()
         if (msg == lastDiagMsg && now - lastDiagAt < DIAG_REPEAT_MS) return
@@ -135,24 +138,31 @@ object TripNotifier {
     private fun ensureChannels(ctx: Context) {
         if (channelsReady) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
+        val lang = appLang(ctx)
         if (nm.getNotificationChannel(CH_TRIP) == null) {
-            val ch = NotificationChannel(CH_TRIP, "Trip progress", NotificationManager.IMPORTANCE_LOW)
-            ch.description = "Shows your current trip and the next stop"
+            val ch = NotificationChannel(
+                CH_TRIP, tr(lang, "Trip progress", "تقدم الرحلة"), NotificationManager.IMPORTANCE_LOW
+            )
+            ch.description = tr(lang, "Shows your current trip and the next stop", "يعرض رحلتك الحالية والمحطة التالية")
             ch.setSound(null, null)
             ch.enableVibration(false)
             nm.createNotificationChannel(ch)
         }
         if (nm.getNotificationChannel(CH_MISSED) == null) {
-            val ch = NotificationChannel(CH_MISSED, "Missed stop", NotificationManager.IMPORTANCE_HIGH)
-            ch.description = "Warns you when your estimated arrival has passed"
+            val ch = NotificationChannel(
+                CH_MISSED, tr(lang, "Missed stop", "محطة فائتة"), NotificationManager.IMPORTANCE_HIGH
+            )
+            ch.description = tr(lang, "Warns you when your estimated arrival has passed", "ينبهك عند تجاوز وقت الوصول المتوقع")
             ch.setSound(null, null)
             ch.enableVibration(true)
             ch.vibrationPattern = longArrayOf(0, 300, 200, 300, 200, 600)
             nm.createNotificationChannel(ch)
         }
         if (nm.getNotificationChannel(CH_BOARD) == null) {
-            val ch = NotificationChannel(CH_BOARD, "Boarding check", NotificationManager.IMPORTANCE_DEFAULT)
-            ch.description = "Asks whether you boarded the train"
+            val ch = NotificationChannel(
+                CH_BOARD, tr(lang, "Boarding check", "التأكد من الركوب"), NotificationManager.IMPORTANCE_DEFAULT
+            )
+            ch.description = tr(lang, "Asks whether you boarded the train", "يسأل إن كنت قد ركبت القطار")
             ch.setSound(null, null)
             ch.enableVibration(false)
             nm.createNotificationChannel(ch)
@@ -183,10 +193,13 @@ object TripNotifier {
 
         val st = Metro.lines[route].stations
         val dir = if (TripStore.tripTo(ctx) >= TripStore.tripFrom(ctx)) 1 else -1
-        val mins = ((System.currentTimeMillis() - TripStore.anchorTime(ctx)) / 60000.0).coerceAtLeast(0.0)
-        val pos = Learning.posAt(ctx, st, TripStore.anchorIdx(ctx), dir, mins, TripStore.defSeg(ctx).toDouble())
-        val langOrd = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getInt("lang", 0)
-        update(ctx, legs, legIdx, pos, arrival, langOf(langOrd))
+        // Same position model as the app screen (includes manual platform-board times), so the
+        // notification and the map never disagree.
+        val pos = Timetable.posAt(
+            ctx, st, TripStore.anchorIdx(ctx).coerceIn(0, st.lastIndex), TripStore.anchorTime(ctx), dir,
+            System.currentTimeMillis(), TripStore.defSeg(ctx).toDouble(), Timetable.all(ctx)
+        )
+        update(ctx, legs, legIdx, pos, arrival, appLang(ctx))
     }
 
     fun extend(ctx: Context, minutes: Int) {

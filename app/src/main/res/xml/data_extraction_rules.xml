@@ -1,19 +1,22 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Live trip state (active trip, alarm times, platform-board times, last selection) is tied to
+    one moment on one phone, so it is never restored onto another device.
+    Settings and learned travel times are still backed up.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="trip.xml"/>
+        <exclude domain="sharedpref" path="tripnotif.xml"/>
+        <exclude domain="sharedpref" path="timetable.xml"/>
+        <exclude domain="sharedpref" path="board.xml"/>
+        <exclude domain="sharedpref" path="selection.xml"/>
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="trip.xml"/>
+        <exclude domain="sharedpref" path="tripnotif.xml"/>
+        <exclude domain="sharedpref" path="timetable.xml"/>
+        <exclude domain="sharedpref" path="board.xml"/>
+        <exclude domain="sharedpref" path="selection.xml"/>
     </device-transfer>
-    -->
 </data-extraction-rules>

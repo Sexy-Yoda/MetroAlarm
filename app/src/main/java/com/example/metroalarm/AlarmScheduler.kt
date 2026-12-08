@@ -32,9 +32,27 @@ object AlarmScheduler {
         }
     }
 
+    /**
+     * Tries an exact alarm first. If exact alarms are not allowed, falls back to an inexact
+     * alarm that still wakes the phone, so the alert is late rather than lost.
+     * Returns true only if the alarm is exact.
+     */
+    fun scheduleBestEffort(ctx: Context, alarmAt: Long, arrivalAt: Long = -1L): Boolean {
+        if (schedule(ctx, alarmAt, arrivalAt)) return true
+        try {
+            am(ctx).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, alarmAt, firePi(ctx))
+            TripStore.save(ctx, alarmAt, arrivalAt)
+        } catch (e: SecurityException) {
+            // Nothing more we can do; the caller already knows the alarm is not exact.
+        }
+        return false
+    }
+
     fun cancel(ctx: Context) {
         am(ctx).cancel(firePi(ctx))
-        ctx.startService(Intent(ctx, AlarmService::class.java).setAction(AlarmService.ACTION_STOP))
+        // stopService is safe from the background (startService is not on Android 8+).
+        // AlarmService.onDestroy cancels the vibration and releases the wake lock.
+        ctx.stopService(Intent(ctx, AlarmService::class.java))
         TripStore.clear(ctx)
     }
 }
